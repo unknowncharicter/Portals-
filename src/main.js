@@ -28,7 +28,7 @@ import { SDK, initSDK, setAdAudioHooks } from './sdk.js';
 import { loadModels, gunModel, mapModel, applySkin } from './game/Models.js';
 import { WEAPONS, PRIMARIES, SECONDARIES } from './game/Weapons.js';
 import { loadSave, writeSave, UPGRADES, COLORS, upgradeCost, lvl, setCloud, SAVE_KEY } from './save.js';
-import { levelInfo, GUN_SKINS, KILL_FX, owns, dailyReward, claimDailyReward, dailyChallenges, applyMatch, applyRanked, rankInfo, weeklyChallenges, weeklySkin, daysLeftInWeek } from './progress.js';
+import { levelInfo, GUN_SKINS, KILL_FX, owns, dailyReward, claimDailyReward, dailyChallenges, applyMatch, applyRanked, rankInfo, weeklyChallenges, weeklySkin, daysLeftInWeek, tomorrowReward, nextLevelUnlock, GIFT_DAYS } from './progress.js';
 
 const $ = (id) => document.getElementById(id);
 const canvas = $('game');
@@ -122,6 +122,8 @@ const SETTINGS = [
   { id: 'sens',    label: 'Mouse speed', min: 0.2, max: 3, step: 0.05, fmt: v => v.toFixed(2) },
   { id: 'adsSens', label: 'Aim speed', min: 0.3, max: 1.5, step: 0.05, fmt: v => Math.round(v * 100) + '%', hint: 'Mouse speed while aiming' },
   { id: 'invertY', label: 'Invert look Y', type: 'toggle' },
+  { id: 'aimAssist', label: 'Aim help', type: 'toggle', hint: 'Touch screens and controllers: the aim sticks a little to enemies' },
+  { id: 'autoFire', label: 'Auto-fire (touch)', type: 'toggle', hint: 'Phones and tablets: shoots by itself when the crosshair is on an enemy' },
   { id: 'padSens', label: 'Controller look', min: 0.3, max: 2.5, step: 0.05, fmt: v => v.toFixed(2), hint: 'Look speed with an Xbox / PlayStation controller' },
   { group: 'View' },
   { id: 'fov',     label: 'Field of view', min: 60, max: 110, step: 1, fmt: v => String(v) },
@@ -164,7 +166,8 @@ function applySettings() {
   camera.updateProjectionMatrix();
   // Graphics: how many pixels we draw.
   const dpr = window.devicePixelRatio || 1;
-  const ratio = st.quality === 'low' ? Math.min(dpr, 1) * 0.6 : st.quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, touchMode ? 1 : 1.5);
+  if (st.quality !== lastQuality) { lastQuality = st.quality; autoScale = 1; }
+  const ratio = (st.quality === 'low' ? Math.min(dpr, 1) * 0.6 : st.quality === 'high' ? Math.min(dpr, 2) : Math.min(dpr, touchMode ? 0.85 : 1.5)) * autoScale;
   if (Math.abs(renderer.getPixelRatio() - ratio) > 0.01) { renderer.setPixelRatio(ratio); resize(); }
   // Crosshair look.
   const ch = $('crosshair');
@@ -176,7 +179,22 @@ function applySettings() {
   if (st.showFps && !fpsEl) { fpsEl = document.createElement('div'); fpsEl.id = 'fps'; document.body.appendChild(fpsEl); }
   if (fpsEl) fpsEl.classList.toggle('hidden', !st.showFps);
 }
+// Slow device: if a match runs under ~40 FPS for a few seconds, draw fewer pixels (down to half).
+let autoScale = 1, lastQuality = null, slowT = 0, perfFrames = 0, perfLast = performance.now();
+function watchPerf() {
+  perfFrames++;
+  const now = performance.now();
+  if (now - perfLast < 1000) return;
+  const fps = perfFrames * 1000 / (now - perfLast);
+  perfFrames = 0; perfLast = now;
+  if (state !== 'playing' || document.hidden || save.settings.quality === 'high') { slowT = 0; return; }
+  const limit = save.settings.fpsLimit || 0;
+  slowT = fps < Math.min(40, limit ? limit * 0.8 : 40) ? slowT + 1 : 0;
+  if (slowT >= 3 && autoScale > 0.55) { autoScale = Math.max(0.5, autoScale - 0.15); slowT = 0; applySettings(); }
+}
+
 function countFps() {
+  watchPerf();
   if (!fpsEl || !save.settings.showFps) return;
   fpsFrames++;
   const now = performance.now();
@@ -519,7 +537,7 @@ function buildLobby() {
 
   // Modes: icon cards.
   if (!MODES[save.mode] || MODES[save.mode].hidden) save.mode = '1v1';
-  const MODE_ICONS = { '1v1': 'duel', '2v2': 'team', ffa: 'ffa', koth: 'koth', ctf: 'ctf', gungame: 'gungame', portalonly: 'portal' };
+  const MODE_ICONS = { dm: 'ffa', '1v1': 'duel', '2v2': 'team', ffa: 'ffa', koth: 'koth', ctf: 'ctf', gungame: 'gungame', portalonly: 'portal' };
   const modes = $('modes');
   modes.innerHTML = '';
   for (const [id, m] of Object.entries(MODES)) {
@@ -619,7 +637,7 @@ function buildDaily() {
   const days = info.rewards.map((r, i) => {
     const day = i + 1;
     const cls = day < info.day || (!info.canClaim && day === info.day) ? 'done' : day === info.day ? 'today' : '';
-    return `<div class="${cls}">Day ${day}<b>${coin(r)}</b></div>`;
+    return `<div class="${cls}">Day ${day}<b>${coin(r)}</b>${GIFT_DAYS.includes(day) ? '<small>+ gun skin</small>' : ''}</div>`;
   }).join('');
   box.innerHTML = `<div class="daily-days">${days}</div>`;
   const b = document.createElement('button');
@@ -627,7 +645,7 @@ function buildDaily() {
   b.style.marginTop = '10px';
   b.innerHTML = info.canClaim ? `Claim ${coin(info.amount)}` : 'Come back tomorrow!';
   b.disabled = !info.canClaim;
-  b.onclick = () => { const got = claimDailyReward(save); if (got) { writeSave(save); Sfx.coin(); buildLobby(); } };
+  b.onclick = () => { const got = claimDailyReward(save); if (got) { writeSave(save); Sfx.coin(); if (got.item) showGift(got.item); buildLobby(); } };
   box.appendChild(b);
 
   const ch = $('challenges'); ch.innerHTML = '';
@@ -692,7 +710,34 @@ let adPlaying = false;
 const applyMute = () => setMuted(adPlaying || SDK.muteAudio);
 setAdAudioHooks(() => { adPlaying = true; applyMute(); input.enabled = false; }, () => { adPlaying = false; applyMute(); if (state === 'playing') input.enabled = true; });
 
+// Daily reward popup: once per visit, when today's reward hasn't been claimed (not on the very first visit).
+let dailyShown = false;
+function offerDaily() {
+  if (dailyShown || state !== 'lobby' || !((save.stats || {}).matches)) return;
+  const info = dailyReward(save);
+  if (!info.canClaim) return;
+  dailyShown = true;
+  const gift = GIFT_DAYS.includes(info.day);
+  $('daily-pop-text').innerHTML = `Day ${info.day} of your streak: ${coin(info.amount)}${gift ? ' <b>+ a free gun skin</b>' : ''}`;
+  $('daily-pop').classList.remove('hidden');
+}
+$('daily-pop-claim').onclick = () => {
+  $('daily-pop').classList.add('hidden');
+  const got = claimDailyReward(save);
+  if (!got) return;
+  writeSave(save); Sfx.coin();
+  if (got.item) showGift(got.item);
+  buildLobby();
+};
+function showGift(item) {
+  hud.toast(`New gun skin: ${item.name}! Equip it in the Shop.`, '#ffb21e');
+  $('gift-pop-text').textContent = `You got the ${item.name} gun skin. Equip it in the Shop.`;
+  $('gift-pop').classList.remove('hidden');
+}
+$('gift-pop-ok').onclick = () => $('gift-pop').classList.add('hidden');
+
 function goLobby() {
+  clearAgain();
   Music.play('menu');
   state = 'lobby';
   input.enabled = false;
@@ -701,16 +746,22 @@ function goLobby() {
   input.unlock();
   buildLobby();
   showScreen('lobby');
+  setTimeout(offerDaily, 400);
 }
 
-// opts: { map, online: { room, roster } } for online matches.
+// opts: { map, online: { room, roster } } for online matches; first: the very first match (easy bots + tips).
+let lastStart = null;
 function startMatch(modeId = save.mode, opts = {}) {
   if (match) match.dispose();
   hud.clear();
+  clearAgain();
+  lastStart = opts.online ? null : { modeId, opts: { map: opts.map } };
   let mapId = opts.map || (save.map === 'random' ? MAP_IDS[Math.floor(Math.random() * MAP_IDS.length)] : (MAPS[save.map] ? save.map : 'arena'));
-  if (modeId === 'tutorial') mapId = 'arena';
+  if (modeId === 'tutorial' || opts.first) mapId = 'arena';
   world.load(mapId);
-  match = new Match({ scene, renderer, camera, world, portals, effects, viewmodel, input, hud }, modeId, save, onMatchEnd, opts.online || null);
+  const s = opts.first ? { ...save, difficulty: 'easy' } : save; // (Match only reads the save)
+  match = new Match({ scene, renderer, camera, world, portals, effects, viewmodel, input, hud }, modeId, s, onMatchEnd, opts.online || null);
+  if (opts.first) { match.firstMatch = true; match.startTips(); }
   Music.play('battle');
   state = 'playing';
   input.enabled = true;
@@ -743,13 +794,15 @@ function onMatchEnd(res) {
     $('results-title').textContent = 'TUTORIAL COMPLETE!';
     $('results-title').style.color = '#7cf';
     $('results-detail').innerHTML = first ? `<div>${coin('+100')} coins · ${ic('star')} <b>+50</b> XP</div><div>Now try a real match!</div>` : '<div>Nice! Now try a real match.</div>';
+    lastStart = { modeId: save.mode, opts: {} };
     showScreen('results');
+    showAgain(false);
     Sfx.win();
     return;
   }
   save.coins += res.coins;
   const prog = applyMatch(save, res);
-  const ranked = !online && save.difficulty === 'ranked' ? applyRanked(save, res) : null;
+  const ranked = !online && save.difficulty === 'ranked' && !(match && match.firstMatch) ? applyRanked(save, res) : null;
   writeSave(save);
   submitScore(save).then(() => fetchBoard(true)); // global leaderboard (quietly does nothing if it isn't set up)
   SDK.gameplayStop();
@@ -774,11 +827,18 @@ function onMatchEnd(res) {
   for (const c of prog.weeklyDone || []) html += `<div class="ch">${ic('trophy')} Weekly challenge done: ${c.text} · ${coin('+' + c.reward)}</div>`;
   if (prog.weeklySkin) html += `<div class="lvlup">EXCLUSIVE UNLOCKED: ${prog.weeklySkin.name} gun skin!</div>`;
   for (const c of prog.challengesDone) html += `<div class="ch">${ic('check')} Challenge done: ${c.text} · ${coin('+' + c.reward)}</div>`;
+  // What's next: the next unlock, and tomorrow's daily reward (reasons to keep playing / come back).
+  const nx = nextLevelUnlock(save);
+  if (nx) html += `<div class="next">${ic('star')} Level ${nx.level} unlocks <b>${nx.name}</b> · ${li.need - li.into} XP to level ${li.level + 1}</div>`;
+  const tm = tomorrowReward(save), daily = dailyReward(save);
+  html += daily.canClaim ? `<div class="next">${ic('coin')} Your daily reward is waiting in the lobby!</div>`
+    : `<div class="next">${ic('daily')} Come back tomorrow: day ${tm.day} reward ${coin(tm.coins)}${tm.gift ? ' <b>+ a free gun skin</b>' : ''}</div>`;
   $('results-detail').innerHTML = html;
   if (prog.levelUps.length) setTimeout(() => Sfx.levelUp(), 600);
   showScreen('results');
   $('results').classList.toggle('over-outro', !!(match && match.state === 'outro'));
   offerReward(online ? 0 : res.coins);
+  showAgain(!online);
   // Public room host: carry on by itself (other players are waiting for the next match).
   if (online && room && room.isHost && room.isPublic) setTimeout(() => { if (state === 'results') $('btn-continue').onclick(); }, 9000);
 }
@@ -806,7 +866,7 @@ document.addEventListener('pointerlockchange', () => {
 });
 // Clicking the game while playing re-grabs the mouse (e.g. after a failed lock).
 canvas.addEventListener('click', () => { if (!touchMode && state === 'playing' && !input.locked) input.lock(); });
-$('lockprompt').addEventListener('click', () => { if (state === 'playing') input.lock(); });
+$('lockprompt').addEventListener('click', () => { Sfx.unlock(); if (state === 'playing') input.lock(); });
 // If the mouse somehow gets grabbed while a menu is open, give it back.
 document.addEventListener('pointerlockchange', () => { if (document.pointerLockElement && state !== 'playing') input.unlock(); });
 
@@ -837,6 +897,17 @@ $('btn-play').onclick = () => {
   goLobby();
 };
 // First visit: show "New to Portal Duel?" straight away (tutorial or match: one click to play).
+// First visit: straight into an easy Deathmatch with tips (no menus first). The tutorial is offered later.
+let firstStarted = false;
+async function startFirstIfNew() {
+  if (firstStarted || save.tutorialDone || save.tutorialOffered || ((save.stats || {}).matches) || state !== 'lobby') return false;
+  firstStarted = true;
+  save.tutorialOffered = true; save.mode = 'dm'; writeSave(save);
+  await models;
+  if (state !== 'lobby') return false;
+  startMatch('dm', { first: true });
+  return true;
+}
 function offerTutorialIfNew() {
   if (save.tutorialDone || save.tutorialOffered || ((save.stats || {}).matches) || state !== 'lobby') return false;
   save.tutorialOffered = true; writeSave(save);
@@ -878,6 +949,7 @@ async function offerReward(coins) {
   b.classList.remove('hidden');
 }
 $('btn-reward').onclick = async () => {
+  clearAgain();
   const b = $('btn-reward');
   b.disabled = true; $('btn-continue').disabled = true;
   const ok = await SDK.rewardedAd();
@@ -890,7 +962,40 @@ $('btn-reward').onclick = async () => {
   }
 };
 
+// PLAY AGAIN: the same match again straight away (after the between-matches ad).
+// It starts by itself after a short countdown unless you pick something else.
+let againT = null;
+function clearAgain() { if (againT) { clearInterval(againT); againT = null; } }
+function showAgain(on) {
+  clearAgain();
+  const b = $('btn-again');
+  b.classList.toggle('hidden', !on || !lastStart);
+  $('btn-continue').textContent = on && lastStart ? 'LOBBY' : 'CONTINUE';
+  if (!on || !lastStart) return;
+  b.disabled = false;
+  if (lastStart.modeId === 'tutorial') lastStart = { modeId: save.mode, opts: {} };
+  let n = 15;
+  const label = () => { b.innerHTML = `${ic('play')} PLAY AGAIN <small>${n}</small>`; };
+  label();
+  againT = setInterval(() => {
+    if (state !== 'results' || adPlaying) return;
+    if (--n <= 0) { clearAgain(); b.onclick(); } else label();
+  }, 1000);
+}
+$('btn-again').onclick = async () => {
+  clearAgain();
+  if (state !== 'results' || !lastStart) return;
+  const b = $('btn-again'); b.disabled = true;
+  $('btn-reward').classList.add('hidden');
+  if (match) { match.dispose(); match = null; }
+  if (!rewardWatched) await SDK.midgameAd();
+  rewardWatched = false;
+  b.disabled = false;
+  startMatch(lastStart.modeId, lastStart.opts);
+};
+
 $('btn-continue').onclick = async () => {
+  clearAgain();
   $('btn-reward').classList.add('hidden');
   const wasOnline = !!(match && match.online);
   if (match) { match.dispose(); match = null; }
@@ -1183,6 +1288,8 @@ function frame(now = performance.now()) {
   }
   const dt = Math.min(clock.getDelta(), 1 / 30);
   pads.lookSpeed = save.settings.padSens ?? 1;
+  input.assist = (touchMode || pads.active) && save.settings.aimAssist !== false;
+  input.autoFire = touchMode && input.assist && save.settings.autoFire !== false;
   pads.poll(dt, state === 'playing' && input.enabled);
   // Controller rumble when you get hit.
   if (match && match.player && state === 'playing') {
@@ -1261,15 +1368,15 @@ initSDK().then(async () => {
   }
   SDK.onAuth(() => location.reload()); // logged in / out on CrazyGames: start again with that account
   applySettings();
-  if (state === 'lobby') { rebuildPreview(); buildLobby(); }
+  if (state === 'lobby') { rebuildPreview(); buildLobby(); setTimeout(offerDaily, 400); }
   // Opened from a friend's invite: join their room. "Instant multiplayer": open a room for friends.
   SDK.onJoinRoom((code) => joinFromInvite(code));
   const invited = SDK.inviteRoom;
   if (invited) joinFromInvite(String(invited));
   else if (SDK.instantMultiplayer) { currentTab = 'online'; buildLobby(); $('btn-create').onclick(); }
-  else offerTutorialIfNew();
+  else startFirstIfNew();
 });
-if (!window.CrazyGames) offerTutorialIfNew();
+if (!window.CrazyGames) startFirstIfNew();
 
 function joinFromInvite(code) {
   if (state !== 'lobby') return;

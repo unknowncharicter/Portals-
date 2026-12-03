@@ -15,13 +15,13 @@ export const COLORS = ['#33aaff', '#ff44cc', '#44ff88', '#ffcc22', '#ff5533', '#
 import { DEFAULT_LOOK } from './game/Look.js';
 
 const DEFAULT = {
-  coins: 0, xp: 0, upgrades: {}, color: COLORS[0], mode: '1v1', difficulty: 'ranked', rating: 800, map: 'arena',
+  coins: 0, xp: 0, upgrades: {}, color: COLORS[0], mode: 'dm', difficulty: 'ranked', rating: 800, map: 'arena',
   gunSkin: 'default', killFx: 'none', gunMods: {},
   loadout: { primary: 'ar', secondary: 'pistol' },
   look: { ...DEFAULT_LOOK },
   owned: ['none', 'cap', 'beanie'],
   settings: { sens: 1, adsSens: 1, padSens: 1, fov: 80, volume: 0.7, music: 0.5, invertY: false, quality: 'medium', showFps: false, fpsLimit: 120,
-    dmgNumbers: true, shake: true, crosshair: 'classic', chColor: '#ffffff', chSize: 1, keys: {} },
+    dmgNumbers: true, shake: true, aimAssist: true, autoFire: true, crosshair: 'classic', chColor: '#ffffff', chSize: 1, keys: {} },
 };
 
 export function upgradeCost(level) { return 60 * (level + 1); }

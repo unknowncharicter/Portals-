@@ -86,3 +86,14 @@ creator named. Paste that list into the game description or a credits section if
 | Click-through rate (from 23 Nov 2026) | top 20% | New covers (one character + portal, bold title) and the hover video |
 
 Tip: covers can be A/B tested later in the developer portal (see "A/B Testing Your Covers" in their docs).
+
+## Version 1.1: after the first Basic Launch (Dec 2026)
+
+Basic Launch result: play time ~4m50s, day-1 return ~2%, desktop conversion 68%, mobile 42%. Changes aimed at those numbers:
+
+| Problem | Change |
+|---|---|
+| Players left in the first minute | No intro inside game sites; first visit goes straight into an easy **Deathmatch** with 4 short tips (no menus first) |
+| Short sessions (one match) | **PLAY AGAIN** on the results screen (starts by itself after 15 s); new respawn mode Deathmatch (first to 10 kills) is the default; results show the next level unlock |
+| Few came back the next day | Daily reward popup when you open the game; days 2 and 5 of the streak give a free gun skin; results say what tomorrow's reward is |
+| Mobile | Aim help (sticks to enemies near the crosshair) for touch and controllers, auto-fire on touch (both can be turned off in Settings), lower resolution on phones, and automatic lower resolution when a match runs under ~40 FPS |

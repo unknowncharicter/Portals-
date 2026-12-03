@@ -61,7 +61,9 @@
     // The full intro only on the very first visit; after that just the loading bar (straight into the game).
     var seen = false;
     try { seen = localStorage.getItem('pd-intro-seen') === '1'; localStorage.setItem('pd-intro-seen', '1'); } catch (e) {}
-    if (seen) { v.style.display = 'none'; ended = true; bar.style.display = 'block'; }
+    // Inside a game site (an iframe, e.g. CrazyGames): no intro, straight to the game.
+    var embedded = false; try { embedded = window.self !== window.top; } catch (e) { embedded = true; }
+    if (seen || embedded) { v.style.display = 'none'; ended = true; bar.style.display = 'block'; }
     // A click, tap or key skips the intro.
     var skip = function () { if (!ended) { v.pause(); end(); } };
     box.addEventListener('pointerdown', skip); addEventListener('keydown', skip, { once: true });
@@ -72,7 +74,7 @@
       var p = v.play();
       if (p && p.catch) p.catch(function () { if (withSound) start(false); else fallBack(); });
     }
-    if (!seen) {
+    if (!seen && !embedded) {
       start(volume > 0 && !onCrazyGames);
       setTimeout(function () { if (v.currentTime === 0) fallBack(); }, 2500); // never got going
     }
@@ -306,10 +308,28 @@
     </div>
   </div>
 
+  <!-- Daily reward popup (lobby) and free gift -->
+  <div id="daily-pop" class="intro hidden">
+    <div class="intro-card">
+      <h2>Daily reward</h2>
+      <p id="daily-pop-text"></p>
+      <p class="hint">Come back every day: the reward grows, and days 2 and 5 give a free gun skin.</p>
+      <div class="intro-btns"><button id="daily-pop-claim" class="big">CLAIM</button></div>
+    </div>
+  </div>
+  <div id="gift-pop" class="intro hidden">
+    <div class="intro-card">
+      <h2>Free gift!</h2>
+      <p id="gift-pop-text"></p>
+      <div class="intro-btns"><button id="gift-pop-ok" class="big">NICE</button></div>
+    </div>
+  </div>
+
   <div id="results" class="screen hidden">
     <h2 id="results-title"></h2>
     <div id="results-detail" class="results"></div>
     <div class="results-btns">
+      <button id="btn-again" class="big hidden"><i data-ic="play"></i> PLAY AGAIN</button>
       <button id="btn-continue" class="big">CONTINUE</button>
       <button id="btn-reward" class="hidden"><i data-ic="play"></i> <span>Watch a video: double coins</span></button>
     </div>

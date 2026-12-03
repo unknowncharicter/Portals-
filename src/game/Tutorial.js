@@ -105,3 +105,40 @@ export class Tutorial {
 
   dispose() { this.el.classList.add('hidden'); }
 }
+
+// First match ever: a few short tips while you play (no stopping, no target dummy).
+export class Tips {
+  constructor(match) {
+    this.m = match;
+    this.el = document.getElementById('tutorial');
+    this.el.classList.remove('hidden');
+    this.el.classList.add('tips');
+    const touch = document.body.classList.contains('touch');
+    const t = (desk, tch) => (touch ? tch : desk);
+    const portals = () => this.m.portals.ownerCount(this.m.player);
+    this.list = [
+      { text: t('<b>WASD</b> move · <b>mouse</b> aim · <b>click</b> shoot', 'Left thumb moves · right thumb aims · tap <b>FIRE</b>'), done: () => this.m.earned.shots > 0 && this.t > 4, max: 10 },
+      { text: t('Press <b>E</b> to aim a portal, <b>E</b> again to place it', 'Tap <b>PORTAL</b>, then tap <b>PLACE</b>'), done: () => portals() >= 1, max: 16 },
+      { text: t('Place a second portal: then walk or shoot through it!', 'Place a second portal: then walk or shoot through it!'), done: () => portals() >= 2, max: 16 },
+      { text: 'Portal kills give extra coins. First to <b>10 kills</b> wins!', done: () => this.t > 6, max: 6 },
+    ];
+    this.i = 0; this.t = 0;
+    this.render();
+  }
+
+  update(dt) {
+    if (this.i >= this.list.length) return;
+    this.t += dt;
+    const tip = this.list[this.i];
+    if (tip.done() || this.t > tip.max) {
+      if (tip.done()) Sfx.coin();
+      this.i++; this.t = 0;
+      if (this.i >= this.list.length) { this.dispose(); return; }
+      this.render();
+    }
+  }
+
+  render() { this.el.innerHTML = `<small>TIP ${this.i + 1} / ${this.list.length}</small><div>${this.list[this.i].text}</div>`; }
+
+  dispose() { this.el.classList.add('hidden'); this.el.classList.remove('tips'); }
+}

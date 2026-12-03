@@ -63,12 +63,35 @@ export function dailyReward(save) {
   return { canClaim, streak: canClaim ? nextStreak : dr.streak, day, amount: STREAK_REWARDS[day - 1], rewards: STREAK_REWARDS };
 }
 
+// Days 2 and 5 of a streak also give a free gun skin (one you don't have yet).
+export const GIFT_DAYS = [2, 5];
 export function claimDailyReward(save) {
   const info = dailyReward(save);
-  if (!info.canClaim) return 0;
+  if (!info.canClaim) return null;
   save.dailyReward = { last: dayKey(), streak: info.streak };
   save.coins += info.amount;
-  return info.amount;
+  let item = null;
+  if (GIFT_DAYS.includes(info.day)) {
+    const left = GUN_SKINS.filter(s => s.price && !owns(save, s));
+    if (left.length) {
+      item = left[Math.floor(Math.random() * left.length)];
+      save.owned = [...(save.owned || []), item.id];
+    } else save.coins += 150;
+  }
+  return { coins: info.amount, item };
+}
+
+// What the next daily reward is (for "come back tomorrow").
+export function tomorrowReward(save) {
+  const dr = save.dailyReward || { last: null, streak: 0 };
+  const day = (dr.streak % 7) + 1;
+  return { day, coins: STREAK_REWARDS[day - 1], gift: GIFT_DAYS.includes(day) };
+}
+
+// The next thing you unlock by levelling up (null when there's nothing left).
+export function nextLevelUnlock(save) {
+  const lv = levelInfo(save.xp || 0).level;
+  return [...GUN_SKINS, ...KILL_FX].filter(i => i.level && i.level > lv).sort((a, b) => a.level - b.level)[0] || null;
 }
 
 // ---------- Daily challenges ----------

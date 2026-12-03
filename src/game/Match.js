@@ -8,7 +8,7 @@ import { randomMods, modEffects, opticZooms } from './Gunsmith.js';
 import { EmoteWheel } from './EmoteWheel.js';
 import { Projectiles } from './Projectiles.js';
 import { GUN_SKINS, KILL_FX, owns } from '../progress.js';
-import { Tutorial } from './Tutorial.js';
+import { Tutorial, Tips } from './Tutorial.js';
 import { Sfx } from '../audio.js';
 import { COLORS } from '../save.js';
 import { NetSync, packSegs, unpackSegs, v3, arr } from '../net/NetSync.js';
@@ -56,9 +56,13 @@ export function playerLoadout(save) {
   return { ...lo, mods: { [lo.primary]: gm[lo.primary] || null, [lo.secondary]: gm[lo.secondary] || null } };
 }
 
+const _v1 = new THREE.Vector3(), _v2 = new THREE.Vector3(), UP = new THREE.Vector3(0, 1, 0);
+
 export const BOT_NAMES = ['Vex', 'Nova', 'Bolt', 'Kira', 'Rook', 'Zed'];
 
 export const MODES = {
+  'dm': { label: 'Deathmatch', ffa: true, count: 4, respawn: true, dm: true, target: 10, time: 180,
+    desc: 'Free for all with respawns. First to 10 kills wins. Non-stop action.' },
   '1v1': { label: '1v1', teams: [[0], [1]], desc: 'Duel one bot. Last one standing wins the round. First to 3 rounds.' },
   '2v2': { label: '2v2', teams: [[0, 1], [2, 3]], desc: 'You and a bot teammate vs two bots. First to 3 rounds.' },
   '3v3': { label: '3v3', teams: [[0, 1, 2], [3, 4, 5]], desc: 'You and two bot teammates vs three bots. First to 3 rounds.' },
@@ -126,6 +130,9 @@ export class Match {
       this.tutorial.placeDummy(new THREE.Vector3(6.2, 0, 9), -Math.PI / 2);
     }
   }
+
+  // First match ever: short tips at the top of the screen (how to move, shoot and use portals).
+  startTips() { this.tips = new Tips(this); }
 
   finishTutorial() {
     if (this.state === 'done') return;
@@ -504,7 +511,8 @@ export class Match {
     this.updateScore();
     if (this.roundT <= 0 && this.isAuthority) {
       // Time up: best score wins.
-      const val = (t) => this.mode.gungame ? Math.max(...this.chars.filter(c => c.team === t).map(c => c.gunLevel)) : this.scores[t];
+      const val = (t) => this.mode.gungame ? Math.max(...this.chars.filter(c => c.team === t).map(c => c.gunLevel))
+        : this.mode.dm ? Math.max(...this.chars.filter(c => c.team === t).map(c => c.kills)) : this.scores[t];
       const best = Object.keys(this.scores).map(Number).sort((a, b) => val(b) - val(a))[0];
       this.finish(best);
     }
@@ -526,7 +534,7 @@ export class Match {
     } else if (this.mode.gungame || this.mode.ffa) {
       const n = GUN_LADDER.length;
       const rows = [...this.chars].sort((a, b) => (this.mode.gungame ? b.gunLevel - a.gunLevel : 0) || b.kills - a.kills).map(c => {
-        const extra = this.mode.gungame ? `gun ${Math.min(c.gunLevel, n - 1) + 1}/${n}` : `${'★'.repeat(this.wins[c.team] || 0) || '☆'}`;
+        const extra = this.mode.gungame ? `gun ${Math.min(c.gunLevel, n - 1) + 1}/${n}` : this.mode.dm ? `of ${this.mode.target}` : `${'★'.repeat(this.wins[c.team] || 0) || '☆'}`;
         return `<div class="sb-ffa${c === p ? ' me' : ''}" style="--c:${c.color}"><span>${c === p ? 'YOU' : c.name}</span><b>${c.kills}</b><small>${extra}</small></div>`;
       }).join('');
       html = `<div class="sb-row ffa">${rows}</div>${kd}`;
@@ -744,7 +752,8 @@ export class Match {
     }
     if (this.onKillHook) this.onKillHook(killer, victim, info);
     this.updateScore(); // kills/deaths show up straight away
-    if (this.mode.respawn) victim.respawnT = victim === this.player ? 4.5 : 3;
+    if (this.mode.respawn) victim.respawnT = victim === this.player ? (this.mode.dm ? 2.5 : 4.5) : 3;
+    if (this.mode.dm && !self && this.state === 'fight' && this.isAuthority && killer.kills >= this.mode.target) this.finish(killer.team);
     if (this.mode.gungame && !self && killer.alive && this.state === 'fight') {
       killer.gunLevel++;
       if (killer.gunLevel >= GUN_LADDER.length) { if (this.isAuthority) this.finish(killer.team); }
@@ -809,6 +818,34 @@ export class Match {
 
   // ---------- Player input ----------
 
+  // Aim help for touch screens and controllers: the aim sticks a little to an enemy near the
+  // crosshair and gently follows them (only while you're moving or aiming, never a snap).
+  aimAssist(p, dt, inp, looking) {
+    const eye = p.eyePos(_v1);
+    const look = new THREE.Vector3(-Math.sin(p.yaw) * Math.cos(p.pitch), Math.sin(p.pitch), -Math.cos(p.yaw) * Math.cos(p.pitch));
+    let best = null, bestAng = 0.16; // ~9 degrees
+    for (const c of this.chars) {
+      if (c === p || !c.alive || c.team === p.team) continue;
+      const to = c.eyePos(_v2).addScaledVector(UP, -0.35).sub(eye);
+      const dist = to.length();
+      if (dist > 45 || dist < 0.5) continue;
+      to.divideScalar(dist);
+      const ang = Math.acos(THREE.MathUtils.clamp(to.dot(look), -1, 1)) * Math.min(1.6, Math.max(1, dist / 12));
+      if (ang >= bestAng) continue;
+      if (this.world.raycast(eye, to, dist - 0.4)) continue; // behind a wall
+      best = to.clone(); bestAng = ang;
+    }
+    if (!best) return;
+    this.onTarget = bestAng < 0.07; // (touch: shoots by itself, see autoFire)
+    const active = looking || inp.moveX || inp.moveY || inp.rightDown || inp.touchAim || inp.mouseDown;
+    if (!active) return;
+    const wantYaw = Math.atan2(-best.x, -best.z), wantPitch = Math.asin(best.y);
+    let dy = wantYaw - p.yaw; dy = Math.atan2(Math.sin(dy), Math.cos(dy));
+    const k = Math.min(1, dt * ((inp.rightDown || inp.touchAim) ? 6 : 3.2)) * (1 - bestAng / 0.16) * (this.mode.portalOnly ? 0.4 : 1);
+    p.yaw += dy * k;
+    p.pitch += (wantPitch - p.pitch) * k;
+  }
+
   danceNow(id) {
     const p = this.player;
     if (!p.alive || !p.grounded) return;
@@ -843,6 +880,8 @@ export class Match {
     const sens = inp.sensitivity * ((this.scoped || this.ads) ? Math.min(1, this.camera.fov / this.baseFov) * (inp.adsSens || 1) : 1);
     p.yaw -= inp.dx * sens;
     p.pitch = THREE.MathUtils.clamp(p.pitch - inp.dy * sens * (inp.invertY ? -1 : 1), -1.55, 1.55);
+    this.onTarget = false;
+    if (inp.assist && canAct && !(this.wheel && this.wheel.open)) this.aimAssist(p, dt, inp, !!(inp.dx || inp.dy));
 
     const wish = new THREE.Vector3();
     // B: dance. Moving, jumping or any action stops it.
@@ -896,6 +935,7 @@ export class Match {
       const held = inp.mouseDown;          // left click shoots
       const clicked = inp.mouseClicked;
       if (w.def.auto ? held : clicked) this.fire(p);
+      else if (inp.autoFire && this.onTarget && !this.ghostMode && w.def.id !== 'sniper') this.fire(p); // touch: auto-fire on target
 
       // Portals: E shows the outline, E again places it. Q cancels.
       if (inp.hit('KeyQ') && this.ghostMode) { this.ghostMode = false; }
@@ -1005,6 +1045,7 @@ export class Match {
       this.tutorial.update(dt);
       this.hud.setTimer(null);
     } else if (this.state === 'fight' && this.mode.respawn) {
+      if (this.tips) this.tips.update(dt);
       this.roundT -= dt;
       this.hud.setTimer(this.roundT);
       this.updateRespawnMode(dt);
@@ -1296,6 +1337,7 @@ export class Match {
     this.input.wheelOpen = false;
     if (this.net) this.net.dispose();
     if (this.tutorial) this.tutorial.dispose();
+    if (this.tips) this.tips.dispose();
     if (this.hillMesh) this.scene.remove(this.hillMesh);
     if (this.flags) for (const f of this.flags) this.scene.remove(f.mesh, f.ring);
     this.endKillcam();
